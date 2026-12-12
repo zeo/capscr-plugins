@@ -17,7 +17,7 @@
 
 import { deflateRawSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -50,78 +50,59 @@ const CRC_TABLE = (() => {
 
 const registry = JSON.parse(readFileSync(registryPath, "utf8"));
 
-// a plugin is a WASM plugin if its manifest declares `type = "wasm"`. We read
-// the raw text rather than parse TOML to avoid a dependency.
-function isWasmPlugin(pluginDir) {
-  const manifest = join(pluginDir, "plugin.toml");
-  if (!existsSync(manifest)) return false;
-  return /type\s*=\s*"wasm"/.test(readFileSync(manifest, "utf8"));
-}
+// Read every required manifest before building. Missing inputs must fail the
+// release, not silently leave a registry entry pointing at a deleted zip.
+const plugins = registry.plugins.map((entry) => {
+  const { id } = entry;
+  const dir = join(root, id);
+  const manifest = readFileSync(join(dir, "plugin.toml"));
+  // Avoid a TOML dependency for the runtime declaration in our manifests.
+  const wasm = /^\s*type\s*=\s*["']wasm["']/m.test(manifest.toString("utf8"));
+  return { entry, dir, manifest, wasm };
+});
 
-// package name convention: crate = `capscr-<id>`; the wasm artifact replaces
-// dashes with underscores → `capscr_<id>.wasm`.
-const crateName = (id) => `capscr-${id}`;
-const wasmArtifact = (id) =>
-  join(
-    root,
-    "target",
-    WASM_TARGET,
-    "release",
-    `capscr_${id.replace(/-/g, "_")}.wasm`,
-  );
-
-// compile every wasm plugin once, up front, in a single cargo invocation.
-const wasmPlugins = registry.plugins.filter((e) =>
-  isWasmPlugin(join(root, e.id)),
-);
+// Ask Cargo for the artifacts from this build, including fresh (cached) ones.
+// Guessing target/... can pick up stale binaries with a custom target-dir.
+const wasmPlugins = plugins.filter((plugin) => plugin.wasm);
+const artifacts = new Map();
 if (wasmPlugins.length > 0) {
-  const pkgArgs = wasmPlugins.map((e) => `-p ${crateName(e.id)}`).join(" ");
-  const cmd = `cargo build --release --target ${WASM_TARGET} ${pkgArgs}`;
-  console.log(`[build] ${cmd}`);
-  execSync(cmd, { cwd: root, stdio: "inherit" });
+  const args = [
+    "build",
+    "--release",
+    "--target",
+    WASM_TARGET,
+    "--message-format=json-render-diagnostics",
+    ...wasmPlugins.flatMap(({ entry }) => ["-p", `capscr-${entry.id}`]),
+  ];
+  console.log(`[build] cargo ${args.join(" ")}`);
+  const output = execFileSync("cargo", args, {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  for (const line of output.trim().split(/\r?\n/)) {
+    const message = JSON.parse(line);
+    if (message.reason !== "compiler-artifact") continue;
+    const wasm = message.filenames.find((file) => file.endsWith(".wasm"));
+    if (wasm) artifacts.set(message.target.name, wasm);
+  }
 }
 
-if (existsSync(distDir)) {
-  rmSync(distDir, { recursive: true, force: true });
-}
-mkdirSync(distDir, { recursive: true });
-
-const INCLUDE_FILES = ["plugin.toml", "README.md"];
-
-let registryDirty = false;
-
-for (const entry of registry.plugins) {
-  const pluginDir = join(root, entry.id);
-  if (!existsSync(pluginDir)) {
-    console.warn(`[skip] ${entry.id}: directory missing`);
-    continue;
+// Prepare every archive before replacing any tracked output.
+const archives = plugins.map(({ entry, dir, manifest, wasm }) => {
+  const files = [{ name: "plugin.toml", body: manifest }];
+  const readme = join(dir, "README.md");
+  if (existsSync(readme)) {
+    files.push({ name: "README.md", body: readFileSync(readme) });
   }
-  if (!existsSync(join(pluginDir, "plugin.toml"))) {
-    console.warn(`[skip] ${entry.id}: plugin.toml missing`);
-    continue;
-  }
-
-  const files = [];
-  for (const name of INCLUDE_FILES) {
-    const p = join(pluginDir, name);
-    if (existsSync(p)) {
-      files.push({ name, body: readFileSync(p) });
-    }
-  }
-
-  // wasm plugins: include the compiled module as plugin.wasm
-  if (isWasmPlugin(pluginDir)) {
-    const wasmPath = wasmArtifact(entry.id);
-    if (!existsSync(wasmPath)) {
-      console.warn(
-        `[skip] ${entry.id}: ${wasmPath} not found — did the build fail?`,
-      );
-      continue;
-    }
+  if (wasm) {
+    const { id } = entry;
+    const wasmPath = artifacts.get(`capscr_${id.replace(/-/g, "_")}`);
+    if (!wasmPath) throw new Error(`${id}: Cargo produced no WASM artifact`);
     files.push({ name: "plugin.wasm", body: readFileSync(wasmPath) });
   }
 
-  const assetsDir = join(pluginDir, "assets");
+  const assetsDir = join(dir, "assets");
   if (existsSync(assetsDir) && statSync(assetsDir).isDirectory()) {
     for (const rel of walk(assetsDir, "")) {
       const abs = join(assetsDir, rel);
@@ -132,7 +113,16 @@ for (const entry of registry.plugins) {
     }
   }
 
-  const zipBytes = buildZip(files);
+  return { entry, zipBytes: buildZip(files) };
+});
+
+if (existsSync(distDir)) {
+  rmSync(distDir, { recursive: true, force: true });
+}
+mkdirSync(distDir, { recursive: true });
+
+let registryDirty = false;
+for (const { entry, zipBytes } of archives) {
   const zipPath = join(distDir, `${entry.id}-${entry.version}.zip`);
   writeFileSync(zipPath, zipBytes);
 

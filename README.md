@@ -53,9 +53,16 @@ capscr-plugins/
 # one-time: the wasm target
 rustup target add wasm32-unknown-unknown
 
+# test packaging in temporary directories without changing dist/ or registry.json
+node --test scripts/build-zips.test.mjs
+
 # build every wasm plugin, pack the zips (incl. plugin.wasm), refresh sha256/size
 node scripts/build-zips.mjs
 ```
+
+The packager uses the WASM files Cargo reports, including when you set
+`CARGO_TARGET_DIR`. A missing manifest or WASM artifact stops the build before
+it replaces any zips or updates the registry.
 
 Then commit the updated `registry.json` + `dist/*.zip` and push. This repo is the
 **canonical source of truth**, but it is *not* consumed directly by the live site
