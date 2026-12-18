@@ -11,6 +11,9 @@
 const BORDER: u32 = 8; // thickness in px on every side
 const COLOR: [u8; 4] = [40, 40, 40, 255]; // opaque dark gray
 const MAX_DIM: u32 = 16384; // host rejects larger replacements; bail to match
+const SIDE_BYTES: usize = BORDER as usize * 4;
+const SIDE: [u8; SIDE_BYTES] = repeated_color();
+const TILE: [u8; 256] = repeated_color();
 
 // host writes the input [w][h][mode][rgba] blob here; OUTPUT holds the bordered
 // replacement. capscr serialises hook calls per plugin, so reusing buffers is
@@ -66,18 +69,34 @@ pub extern "C" fn capscr_on_capture(ptr: i32, len: i32) -> i64 {
         out.reserve(out_len);
         out.extend_from_slice(&nw.to_le_bytes());
         out.extend_from_slice(&nh.to_le_bytes());
-        // fill the whole canvas with the border colour
-        for _ in 0..(nw as usize * nh as usize) {
-            out.extend_from_slice(&COLOR);
+        // Write the frame in display order. The capture pixels go straight
+        // into the output; do not paint a background they would overwrite.
+        let strip = nrow_bytes * BORDER as usize;
+        append_border(out, strip);
+        for src in rgba.chunks_exact(row_bytes) {
+            out.extend_from_slice(&SIDE);
+            out.extend_from_slice(src);
+            out.extend_from_slice(&SIDE);
         }
-        // blit the original into the centre, row by row
-        let body = &mut out[8..];
-        for row in 0..h as usize {
-            let src = &rgba[row * row_bytes..row * row_bytes + row_bytes];
-            let dst = (row + BORDER as usize) * nrow_bytes + BORDER as usize * 4;
-            body[dst..dst + row_bytes].copy_from_slice(src);
-        }
+        append_border(out, strip);
         let p = out.as_ptr() as i64;
         (p << 32) | (out_len as i64 & 0xffff_ffff)
     }
+}
+
+const fn repeated_color<const N: usize>() -> [u8; N] {
+    let mut tile = [0; N];
+    let mut i = 0;
+    while i < N {
+        tile[i] = COLOR[i % COLOR.len()];
+        i += 1;
+    }
+    tile
+}
+
+fn append_border(out: &mut Vec<u8>, bytes: usize) {
+    for _ in 0..bytes / TILE.len() {
+        out.extend_from_slice(&TILE);
+    }
+    out.extend_from_slice(&TILE[..bytes % TILE.len()]);
 }
