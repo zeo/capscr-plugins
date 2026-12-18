@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -116,15 +117,49 @@ const archives = plugins.map(({ entry, dir, manifest, wasm }) => {
   return { entry, zipBytes: buildZip(files) };
 });
 
-if (existsSync(distDir)) {
-  rmSync(distDir, { recursive: true, force: true });
+// Keep byte-identical archives in place. A registry hash alone cannot tell
+// whether a tracked ZIP was removed, corrupted, or replaced by a symlink.
+const expected = new Map(archives.map(({ entry, zipBytes }) => {
+  const name = `${entry.id}-${entry.version}.zip`;
+  if (name.includes("/") || name.includes("\\")) {
+    throw new Error(`Invalid archive filename: ${name}`);
+  }
+  return [name, zipBytes];
+}));
+if (expected.size !== archives.length) throw new Error("Duplicate archive filename");
+const unchanged = new Set();
+const obsolete = [];
+const dirStat = lstatSync(distDir, { throwIfNoEntry: false });
+if (dirStat?.isDirectory()) {
+  for (const item of readdirSync(distDir, { withFileTypes: true })) {
+    const path = join(distDir, item.name);
+    const bytes = expected.get(item.name);
+    if (bytes && item.isFile() && statSync(path).size === bytes.length) {
+      try {
+        if (readFileSync(path).equals(bytes)) {
+          unchanged.add(item.name);
+          continue;
+        }
+      } catch (error) {
+        // An unreadable old ZIP can still be replaced if dist is writable.
+        if (error.code !== "EACCES" && error.code !== "EPERM") throw error;
+      }
+    }
+    obsolete.push(path);
+  }
+} else if (dirStat) {
+  // Never follow a symlink (even a broken one) at the output directory.
+  obsolete.push(distDir);
 }
+for (const path of obsolete) rmSync(path, { recursive: true, force: true });
 mkdirSync(distDir, { recursive: true });
 
 let registryDirty = false;
 for (const { entry, zipBytes } of archives) {
-  const zipPath = join(distDir, `${entry.id}-${entry.version}.zip`);
-  writeFileSync(zipPath, zipBytes);
+  const name = `${entry.id}-${entry.version}.zip`;
+  if (!unchanged.has(name)) {
+    writeFileSync(join(distDir, name), zipBytes, { flag: "wx" });
+  }
 
   const sha = createHash("sha256").update(zipBytes).digest("hex");
   const size = zipBytes.length;

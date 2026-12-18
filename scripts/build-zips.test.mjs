@@ -8,6 +8,8 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -99,6 +101,48 @@ test("package the current Cargo output, not stale files in target/", (t) => {
     const bytes = readFileSync(
       join(root, "dist", `${entry.id}-${entry.version}.zip`),
     );
+    assert.equal(entry.size_bytes, bytes.length);
+    assert.equal(entry.sha256, createHash("sha256").update(bytes).digest("hex"));
+  }
+});
+
+test("warm rebuilds only replace missing, changed or corrupt ZIPs", (t) => {
+  const root = fixture(t);
+  const registry = join(root, "registry.json");
+  // Exercise the real packaging entry point without depending on Cargo.
+  const ids = ["sounds", "second", "third", "fourth"];
+  for (const id of ids.slice(1)) cpSync(join(root, "sounds"), join(root, id), { recursive: true });
+  writeFileSync(registry, JSON.stringify({ plugins: ids.map(id => ({ id, version: "1" })) }));
+  const run = () => {
+    const result = build(root);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  run();
+  const dist = join(root, "dist");
+  const paths = ids.map(id => join(dist, `${id}-1.zip`));
+  const original = paths.map(p => readFileSync(p));
+  const old = new Date("2001-01-01T04:05:06Z");
+  for (const path of [...paths, registry]) utimesSync(path, old, old);
+  const unchangedTime = statSync(paths[0]).mtimeMs;
+  const registryTime = statSync(registry).mtimeMs;
+  run();
+  assert.ok(paths.every(p => statSync(p).mtimeMs === unchangedTime));
+  assert.equal(statSync(registry).mtimeMs, registryTime);
+
+  rmSync(paths[1]); // missing
+  writeFileSync(paths[2], Buffer.alloc(original[2].length, 0xaa)); // equal-size corruption
+  writeFileSync(join(root, "fourth/README.md"), "changed source");
+  mkdirSync(join(dist, "obsolete"));
+  writeFileSync(join(dist, "obsolete/a.zip"), "old");
+  run();
+  assert.equal(statSync(paths[0]).mtimeMs, unchangedTime);
+  assert.deepEqual(readFileSync(paths[0]), original[0]);
+  assert.deepEqual(readFileSync(paths[1]), original[1]);
+  assert.deepEqual(readFileSync(paths[2]), original[2]);
+  assert.notDeepEqual(readFileSync(paths[3]), original[3]);
+  assert.deepEqual(readdirSync(dist).sort(), ids.map(id => `${id}-1.zip`).sort());
+  for (const entry of JSON.parse(readFileSync(registry)).plugins) {
+    const bytes = readFileSync(join(dist, `${entry.id}-1.zip`));
     assert.equal(entry.size_bytes, bytes.length);
     assert.equal(entry.sha256, createHash("sha256").update(bytes).digest("hex"));
   }
