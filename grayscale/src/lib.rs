@@ -7,9 +7,6 @@
 
 // host writes the input blob ([w][h][mode][rgba]) here via capscr_alloc
 static mut SCRATCH: Vec<u8> = Vec::new();
-// our replacement blob ([w][h][rgba]); the host reads it after the hook returns,
-// before the next (serialised) call reuses it — so reusing one buffer is safe
-static mut OUTPUT: Vec<u8> = Vec::new();
 
 #[no_mangle]
 pub extern "C" fn capscr_alloc(size: i32) -> i32 {
@@ -30,36 +27,26 @@ pub extern "C" fn capscr_on_capture(ptr: i32, len: i32) -> i64 {
     if ptr < 0 || len < 12 {
         return 0;
     }
-    let input = unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) };
+    // SAFETY: the host initialized this allocation and does not touch it while
+    // the hook runs. It copies a replacement before the next call reuses it.
+    let input = unsafe { core::slice::from_raw_parts_mut(ptr as *mut u8, len as usize) };
     let w = u32::from_le_bytes([input[0], input[1], input[2], input[3]]);
     let h = u32::from_le_bytes([input[4], input[5], input[6], input[7]]);
-    // input[8..12] is the capture mode — unused here
-    let rgba = &input[12..];
-    let expected = (w as usize)
-        .saturating_mul(h as usize)
-        .saturating_mul(4);
-    if rgba.len() != expected || expected == 0 {
+    let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    if input.len() - 12 != expected || expected == 0 {
         return 0;
     }
 
-    let out_len = 8 + rgba.len();
-    // SAFETY: serialised calls; we return ptr/len and the host copies the bytes
-    // out before the next call clears this buffer
-    unsafe {
-        let out = &mut *core::ptr::addr_of_mut!(OUTPUT);
-        out.clear();
-        out.reserve(out_len);
-        out.extend_from_slice(&w.to_le_bytes());
-        out.extend_from_slice(&h.to_le_bytes());
-        for px in rgba.chunks_exact(4) {
-            let y = (px[0] as u32 * 299 + px[1] as u32 * 587 + px[2] as u32 * 114) / 1000;
-            let g = y as u8;
-            out.push(g);
-            out.push(g);
-            out.push(g);
-            out.push(px[3]); // preserve alpha
-        }
-        let p = out.as_ptr() as i64;
-        (p << 32) | (out_len as i64 & 0xffff_ffff)
+    // Drop the mode word by writing each converted pixel into the preceding
+    // slot. The [w][h] header stays put, and no unread pixel is overwritten.
+    let mut pixels = input[8..].chunks_exact_mut(4);
+    let Some(mut out) = pixels.next() else {
+        return 0;
+    };
+    for px in pixels {
+        let y = (px[0] as u32 * 299 + px[1] as u32 * 587 + px[2] as u32 * 114) / 1000;
+        out.copy_from_slice(&[y as u8, y as u8, y as u8, px[3]]);
+        out = px;
     }
+    ((ptr as i64) << 32) | (len as i64 - 4)
 }
