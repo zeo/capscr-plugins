@@ -61,6 +61,16 @@ test("downscale config callbacks do not overwrite or duplicate the current frame
 
   config = Buffer.from(" 2 ");
   capture(small, reduced);
+  // Even factor-2 geometry uses a row-pair fast path. Include all channels
+  // with non-integer averages to protect byte-for-byte truncation.
+  const even = Buffer.alloc(12 + 4 * 4 * 4);
+  even.writeUInt32LE(4, 0);
+  even.writeUInt32LE(4, 4);
+  for (let i = 0; i < 16; i++) {
+    even.set([i * 13, i * 7, (i * 19) & 255, 255 - i * 17], 12 + i * 4);
+  }
+  capture(even, Buffer.from([2,0,0,0,2,0,0,0,
+    32,17,47,212, 58,31,85,178, 136,73,199,76, 162,87,109,42]));
   for (const bad of [null, Buffer.from("0"), Buffer.from("not a number"), Buffer.of(0xff)]) {
     config = bad;
     capture(small, null); // default should leave this small capture alone

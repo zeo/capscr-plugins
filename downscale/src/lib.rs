@@ -103,6 +103,10 @@ pub extern "C" fn capscr_on_capture(ptr: i32, len: i32) -> i64 {
     let row = w as usize * 4;
     let out_len = 8 + (nw as usize) * (nh as usize) * 4;
 
+    if f == 2 && (w | h) & 1 == 0 {
+        return even_half_scale(rgba, row, nw, nh, out_len);
+    }
+
     // SAFETY: serialised calls; the host copies the bytes out before the next
     // call clears this buffer
     unsafe {
@@ -145,4 +149,34 @@ pub extern "C" fn capscr_on_capture(ptr: i32, len: i32) -> i64 {
         let p = out.as_ptr() as i64;
         (p << 32) | (out_len as i64 & 0xffff_ffff)
     }
+}
+
+// In the common even 2× case every box has exactly four pixels, so the
+// whole job can walk rows without per-pixel edge tests or divisions.
+#[inline(never)]
+fn even_half_scale(rgba: &[u8], row: usize, nw: u32, nh: u32, out_len: usize) -> i64 {
+    // SAFETY: no concurrent hook, and the host copies the result before reuse.
+    let out = unsafe { &mut *core::ptr::addr_of_mut!(OUTPUT) };
+    out.clear();
+    out.resize(out_len, 0);
+    out[..4].copy_from_slice(&nw.to_le_bytes());
+    out[4..8].copy_from_slice(&nh.to_le_bytes());
+    for (pair, output_row) in rgba
+        .chunks_exact(row * 2)
+        .zip(out[8..].chunks_exact_mut(row / 2))
+    {
+        let (top, bottom) = pair.split_at(row);
+        for ((top, bottom), out) in top
+            .chunks_exact(8)
+            .zip(bottom.chunks_exact(8))
+            .zip(output_row.chunks_exact_mut(4))
+        {
+            for c in 0..4 {
+                let sum = top[c] as u16 + top[c + 4] as u16
+                    + bottom[c] as u16 + bottom[c + 4] as u16;
+                out[c] = (sum >> 2) as u8;
+            }
+        }
+    }
+    ((out.as_ptr() as i64) << 32) | (out_len as i64 & 0xffff_ffff)
 }
