@@ -8,10 +8,12 @@
 const DEFAULT_MAX_DIM: u32 = 1920;
 const CONFIG_KEY: &str = "max_dimension";
 
-// the host writes the input blob ([w][h][mode][rgba]) here via capscr_alloc, and
-// reuses it for config_get's value too — so on_capture copies the input out
-// first. OUTPUT holds the downscaled replacement ([w][h][rgba]).
-static mut SCRATCH: Vec<u8> = Vec::new();
+// The host uses capscr_alloc both for capture bytes and when returning a
+// config value to the same instance. Route the latter to the other slot so
+// the capture survives the callback without a full-frame copy.
+static mut CAPTURE: Vec<u8> = Vec::new();
+static mut CONFIG: Vec<u8> = Vec::new();
+static mut PROTECTED_CAPTURE: Option<i32> = None;
 static mut OUTPUT: Vec<u8> = Vec::new();
 
 #[no_mangle]
@@ -19,7 +21,16 @@ pub extern "C" fn capscr_alloc(size: i32) -> i32 {
     let size = size.max(0) as usize;
     // SAFETY: single-threaded wasm; calls are serialised by the host store lock
     unsafe {
-        let buf = &mut *core::ptr::addr_of_mut!(SCRATCH);
+        let capture = core::ptr::addr_of_mut!(CAPTURE);
+        let config = core::ptr::addr_of_mut!(CONFIG);
+        // Select by address rather than by a boolean: if the import trapped
+        // last time, the next capture can already be in the config slot.
+        let slot = if PROTECTED_CAPTURE == Some((*capture).as_ptr() as i32) {
+            config
+        } else {
+            capture
+        };
+        let buf = &mut *slot;
         buf.clear();
         buf.reserve(size);
         buf.as_mut_ptr() as i32
@@ -31,11 +42,16 @@ extern "C" {
     fn config_get(key_ptr: i32, key_len: i32) -> i64;
 }
 
-/// read `max_dimension` from config, falling back to the default. only valid
-/// after the caller has copied the input out of SCRATCH (config_get reuses it).
-fn read_max_dim() -> u32 {
-    let packed =
-        unsafe { config_get(CONFIG_KEY.as_ptr() as i32, CONFIG_KEY.len() as i32) };
+/// Read max_dimension on each capture, falling back to the default.
+fn read_max_dim(capture_ptr: i32) -> u32 {
+    // SAFETY: calls run on one wasm thread. Do not retain a borrow of either
+    // slot across the import, which may call back into capscr_alloc.
+    let packed = unsafe {
+        PROTECTED_CAPTURE = Some(capture_ptr);
+        let packed = config_get(CONFIG_KEY.as_ptr() as i32, CONFIG_KEY.len() as i32);
+        PROTECTED_CAPTURE = None;
+        packed
+    };
     if packed == 0 {
         return DEFAULT_MAX_DIM;
     }
@@ -53,24 +69,32 @@ fn read_max_dim() -> u32 {
 /// replacement [w:u32][h:u32][rgba] blob. (never cancels)
 #[no_mangle]
 pub extern "C" fn capscr_on_capture(ptr: i32, len: i32) -> i64 {
+    // A previous host trap can leave an address pinned. Clear it even if the
+    // next capture is malformed; read_max_dim pins this frame anew if needed.
+    unsafe { PROTECTED_CAPTURE = None };
     if ptr < 0 || len < 12 {
         return 0;
     }
-    // copy the input out of SCRATCH before config_get reuses that buffer
-    let input = unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) }.to_vec();
-    let w = u32::from_le_bytes([input[0], input[1], input[2], input[3]]);
-    let h = u32::from_le_bytes([input[4], input[5], input[6], input[7]]);
-    let rgba = &input[12..];
+    // SAFETY: the host initialized this eight-byte header and the full input.
+    let (w, h) = {
+        let header = unsafe { core::slice::from_raw_parts(ptr as *const u8, 8) };
+        let w = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+        let h = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+        (w, h)
+    };
     let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-    if rgba.len() != expected || expected == 0 {
+    if (len as usize) - 12 != expected || expected == 0 {
         return 0;
     }
 
-    let max_dim = read_max_dim();
+    let max_dim = read_max_dim(ptr);
     let longest = w.max(h);
     if longest <= max_dim {
         return 0; // already within the limit — leave it untouched
     }
+
+    // The configuration import has returned; it used the other slot.
+    let rgba = unsafe { core::slice::from_raw_parts((ptr as *const u8).add(12), expected) };
 
     // integer box-average downscale: factor = ceil(longest / max_dim)
     let f = longest.div_ceil(max_dim).max(2);
