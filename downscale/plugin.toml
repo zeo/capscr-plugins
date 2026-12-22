@@ -3,7 +3,7 @@ enabled = true
 [plugin]
 id = "downscale"
 name = "Downscale"
-version = "0.1.0"
+version = "0.1.1"
 author = "zeo"
 description = "Shrink captures whose longest side exceeds a configured max dimension."
 

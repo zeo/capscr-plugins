@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_unix": 1780002967,
+  "updated_unix": 1797913380,
   "plugins": [
     {
       "id": "copy-file-path",
@@ -56,13 +56,13 @@
     {
       "id": "grayscale",
       "name": "Grayscale",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "Convert every capture to grayscale before it's saved, copied, or uploaded.",
       "author": "zeo",
       "homepage": "https://rot.lt/work/capscr/plugins#grayscale",
-      "download_url": "https://rot.lt/capscr/plugins/grayscale-0.1.0.zip",
-      "sha256": "34906a74b1b4274bc380748701a3e9ee3bf662acde12ebc1a50284ba0b35f428",
-      "size_bytes": 5080,
+      "download_url": "https://rot.lt/capscr/plugins/grayscale-0.1.1.zip",
+      "sha256": "9737da09a566f3a668371f9bcf771836bc9d24fb3efbeec343e746e4090f4c3b",
+      "size_bytes": 4797,
       "tags": [
         "editor",
         "post-capture",
@@ -74,13 +74,13 @@
     {
       "id": "downscale",
       "name": "Downscale",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "Shrink captures whose longest side exceeds a configured max dimension.",
       "author": "zeo",
       "homepage": "https://rot.lt/work/capscr/plugins#downscale",
-      "download_url": "https://rot.lt/capscr/plugins/downscale-0.1.0.zip",
-      "sha256": "5dc6d88d3af48d53602ea1c917a5e1684af86623610cde9acd015549f86a7353",
-      "size_bytes": 7424,
+      "download_url": "https://rot.lt/capscr/plugins/downscale-0.1.1.zip",
+      "sha256": "77052c334a01d8cab09fe735d530c2b1eb543c6cd7f4760a91d5b6a841461bd1",
+      "size_bytes": 8248,
       "tags": [
         "editor",
         "post-capture",

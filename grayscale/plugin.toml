@@ -3,7 +3,7 @@ enabled = true
 [plugin]
 id = "grayscale"
 name = "Grayscale"
-version = "0.1.0"
+version = "0.1.1"
 author = "zeo"
 description = "Convert every capture to grayscale before it's saved, copied, or uploaded."
 
