@@ -110,13 +110,13 @@
     {
       "id": "borders",
       "name": "Borders",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "Add a solid border around captures.",
       "author": "zeo",
       "homepage": "https://rot.lt/work/capscr/plugins#borders",
-      "download_url": "https://rot.lt/capscr/plugins/borders-0.2.0.zip",
-      "sha256": "6783347396b7e12e512a6a40542df4d6af8d02c31f6ec45c9478a80097d1b594",
-      "size_bytes": 6413,
+      "download_url": "https://rot.lt/capscr/plugins/borders-0.2.1.zip",
+      "sha256": "937bed19c808c2b83f6c337e7189fedde51808f68f707746e70e47876bda7a9f",
+      "size_bytes": 5428,
       "tags": [
         "editor",
         "post-capture"
