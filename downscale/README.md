@@ -1,23 +1,20 @@
 # Downscale
 
-Shrinks any capture whose longest side exceeds a configured limit, before it's
-saved, copied, or uploaded — handy for keeping upload sizes down or fitting a
-host's dimension cap. Captures already within the limit pass through untouched.
+Shrinks a capture when its longest side is over a limit, before it is saved, copied or uploaded. Smaller captures are left alone.
 
-- **Hook:** `on_capture` (image-blob API)
-- **Capability:** `image = ["read", "modify"]`
-- **Requires:** capscr 0.5.0+
+- Hook: `on_capture`
+- Capability: `image = ["read", "modify"]`
+- Requires capscr 0.5.0 or later
 
-## config
+## Config
 
-Create `%APPDATA%\com.capscr.capscr\data\plugins\downscale\config.toml`:
+The limit is 1920 px unless you set another in `config.toml`, inside the plugin's folder:
+
+- Windows: `%APPDATA%\capscr\capscr\data\plugins\downscale\config.toml`
+- Linux: `~/.local/share/capscr/plugins/downscale/config.toml`
 
 ```toml
-max_dimension = 1920   # longest side, in px; default 1920 if unset
+max_dimension = 1920   # longest side, in px
 ```
 
-Captures with `max(width, height) > max_dimension` are box-averaged down by an
-integer factor so the longest side fits; smaller captures are left as-is.
-
-A compact showcase of `config_get` + the image API in one plugin. Dependency-free
-(hand-rolled box-average downscale) — a template for any resize/resample filter.
+The image is reduced by a whole-number factor using box averaging, so the result can come out smaller than the limit. With the limit at 1920, a 2560 px wide capture becomes 1280 px wide.

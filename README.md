@@ -1,88 +1,73 @@
 # capscr-plugins
 
-Canonical registry + source-of-truth for the [capscr](https://github.com/zeo/capscr) plugin marketplace.
+Source, zips and registry for the plugins in [capscr](https://github.com/zeo/capscr)'s Marketplace tab.
 
-`registry.json` at the repo root is what `https://rot.lt/capscr/registry.json` serves. The in-app Marketplace tab fetches it on demand. Plugin zips referenced by `download_url` are built from this repo and uploaded to `https://rot.lt/capscr/plugins/<id>-<version>.zip`.
+capscr reads its plugin list from `https://rot.lt/capscr/registry.json`, which mirrors the `registry.json` in this repo. The zips it links to are built here and served from `https://rot.lt/capscr/plugins/<id>-<version>.zip`.
 
-## the runtime that shipped
+## Plugins
 
-capscr 0.4 shipped a **WASM plugin runtime** (not the native `Plugin` trait the earliest drafts here assumed). A plugin is a `cdylib` compiled to `wasm32-unknown-unknown` that exports a small C ABI; the host loads `plugin.wasm`, calls hook exports, and grants capability-gated host imports. The full ABI is in the capscr repo at [`docs/plugin-runtime.md`](https://github.com/zeo/capscr/blob/master/docs/plugin-runtime.md). In short:
-
-- export `capscr_alloc(size: i32) -> i32` (host writes hook payloads there) and `memory`
-- export hooks: `capscr_on_capture_saved(ptr,len)`, `capscr_on_upload_success(ptr,len)`, and/or `capscr_on_capture(ptr,len) -> i64` (image-blob, capscr 0.5+)
-- import what you need under module `capscr`: `log`, `clipboard_write_text`, `notify`, `fetch`
-- declare matching `[capabilities]` in `plugin.toml`; the host enforces them
-
-`plugin.toml` uses the sectioned schema (`[plugin]` / `[runtime]` / `[hooks]` / `[capabilities]`), not the flat metadata-only form.
-
-## plugins here
-
-| id | what | hook(s) | capability | min capscr |
+| id | what it does | hooks | capability | min capscr |
 |----|------|---------|-----------|-----------|
-| `copy-file-path` | copy saved path to clipboard | on_capture_saved | clipboard:write | 0.4.0 |
-| `capture-logger` | log save/upload events | on_capture_saved, on_upload_success | none | 0.4.0 |
-| `desktop-toast` | notify with URL on upload | on_upload_success | notifications:show | 0.4.0 |
-| `grayscale` | grayscale every capture | on_capture | image:read,modify | 0.5.0 |
-| `borders` | solid border around captures | on_capture | image:read,modify | 0.5.0 |
-| `webhook-notify` | POST uploaded link to a webhook | on_upload_success | fetch | 0.5.0 |
-| `downscale` | shrink captures past a max dimension | on_capture | image:read,modify | 0.5.0 |
-| `sounds` | event sounds | — | (needs an audio host import) | pending |
-| `hotbar` | floating toolbar | — | (needs a UI host surface) | pending |
+| `copy-file-path` | copies the saved path to the clipboard | on_capture_saved | clipboard:write | 0.4.0 |
+| `capture-logger` | logs saves and uploads | on_capture_saved, on_upload_success | none | 0.4.0 |
+| `desktop-toast` | shows a notification with the URL after an upload | on_upload_success | notifications:show | 0.4.0 |
+| `grayscale` | turns every capture grayscale | on_capture | image:read,modify | 0.5.0 |
+| `borders` | draws a solid border around captures | on_capture | image:read,modify | 0.5.0 |
+| `webhook-notify` | posts the uploaded link to a webhook | on_upload_success | fetch | 0.5.0 |
+| `downscale` | shrinks captures past a maximum size | on_capture | image:read,modify | 0.5.0 |
+| `sounds` | event sounds | none yet | needs audio output | does not run |
+| `hotbar` | floating toolbar | none yet | needs a window | does not run |
 
-`sounds` and `hotbar` remain native-trait reference code: the WASM sandbox has no audio output or UI/window surface, so they can't run as WASM plugins until those host capabilities exist. They ship metadata-only for now.
+`sounds` and `hotbar` install and appear in the list, but do nothing. They were written against an older native plugin interface, and the WASM sandbox gives plugins no audio output and no way to open a window.
 
-## what's here
+## Writing a plugin
+
+A plugin is a Rust `cdylib` compiled to `wasm32-unknown-unknown`. capscr loads `plugin.wasm` and calls the hooks it exports.
+
+- Export `memory` and `capscr_alloc(size: i32) -> i32`. capscr writes hook payloads into the memory you return.
+- Export one or more hooks: `capscr_on_capture_saved(ptr,len)`, `capscr_on_upload_success(ptr,len)`, or `capscr_on_capture(ptr,len) -> i64` (capscr 0.5 and later).
+- Import host functions from the `capscr` module, such as `log`, `clipboard_write_text`, `notify` and `fetch`.
+- Declare the matching `[capabilities]` in `plugin.toml`. capscr refuses calls you did not declare.
+
+`plugin.toml` has `[plugin]`, `[runtime]`, `[hooks]` and `[capabilities]` sections. The wire format and a full Rust example are in capscr's [`docs/plugin-runtime.md`](https://github.com/zeo/capscr/blob/master/docs/plugin-runtime.md).
+
+None of the working plugins here has dependencies, so any of them can be copied as a starting point. `copy-file-path` is the simplest event plugin and `grayscale` the simplest image filter. Each is wrapped in `#![cfg(target_arch = "wasm32")]` so that a normal `cargo build` of the workspace still succeeds.
+
+## Layout
 
 ```
 capscr-plugins/
-├── registry.json          canonical listing — what rot.lt serves
+├── registry.json          plugin list, mirrored by rot.lt
 ├── <id>/
-│   ├── plugin.toml        sectioned manifest (in the zip)
+│   ├── plugin.toml        manifest (in the zip)
 │   ├── README.md          (in the zip)
-│   ├── Cargo.toml         cdylib build manifest (NOT in the zip)
-│   └── src/lib.rs         the plugin (NOT in the zip)
-├── scripts/build-zips.mjs builds wasm + packs dist/<id>-<version>.zip, updates registry.json
-├── dist/                  generated zips (tracked; served via rot.lt)
+│   ├── Cargo.toml         (not in the zip)
+│   └── src/lib.rs         (not in the zip)
+├── scripts/build-zips.mjs builds the wasm, packs dist/, updates registry.json
+├── dist/                  built zips, tracked in git
 ├── Cargo.toml             workspace
-└── LICENSE                MIT
+└── LICENSE
 ```
 
-## building + publishing
+## Building
 
 ```bash
-# one-time: the wasm target
+# once
 rustup target add wasm32-unknown-unknown
 
-# test packaging in temporary directories without changing dist/ or registry.json
+# test the packaging in temporary directories, leaving dist/ and registry.json alone
 node --test scripts/build-zips.test.mjs
 
-# build every wasm plugin, pack the zips (incl. plugin.wasm), refresh sha256/size
+# build every plugin, pack the zips, update sha256 and size_bytes in registry.json
 node scripts/build-zips.mjs
 ```
 
-The packager uses the WASM files Cargo reports, including when you set
-`CARGO_TARGET_DIR`. A missing manifest or WASM artifact stops the build before
-it replaces any zips or updates the registry.
+The script takes the WASM paths from Cargo's own output, so `CARGO_TARGET_DIR` works. If a manifest or WASM file is missing it stops before replacing any zip or touching the registry. For a new plugin, leave `sha256` and `size_bytes` empty in `registry.json` and the script fills them in.
 
-Then commit the updated `registry.json` + `dist/*.zip` and push. This repo is the
-**canonical source of truth**, but it is *not* consumed directly by the live site
-— there is no submodule. The website (rot.lt, a separate SvelteKit repo) serves
-the marketplace and must be updated to match each publish:
+## Publishing
 
-- the zips are **vendored** (copied) into `rot.lt/static/capscr/plugins/`, and
-- `https://rot.lt/capscr/registry.json` is **generated** from `rot.lt/src/lib/data/plugins.ts`
-  (id/version/download_url/sha256/size_bytes mirrored from this repo's `registry.json`).
+Commit `registry.json` and `dist/*.zip`, then push. That alone does not publish anything, because rot.lt is a separate repo with its own copies. There, the new zips go in `static/capscr/plugins/`, and the id, version, URL, hash and size of each go in `src/lib/data/plugins.ts`, which generates the public `registry.json`. The site then needs a deploy.
 
-So a push here does **not** auto-publish. After pushing, hand off to whoever
-maintains rot.lt (e.g. "publish capscr-plugins @ \<sha\>") to copy the new zips,
-update `plugins.ts`, and deploy.
+## License
 
-New `sha256`/`size_bytes` start empty in `registry.json`; `build-zips.mjs` fills them from the actual zip bytes.
-
-## writing a plugin
-
-Use the dependency-free plugins here as templates — `grayscale` is the simplest per-pixel image filter, `copy-file-path` the simplest event forwarder. Each plugin is a `cdylib` gated with `#![cfg(target_arch = "wasm32")]` so a host `cargo build` of the workspace stays green. See [`docs/plugin-runtime.md`](https://github.com/zeo/capscr/blob/master/docs/plugin-runtime.md) for the wire format and the worked Rust example.
-
-## license
-
-MIT — see [`LICENSE`](LICENSE).
+MIT. See [`LICENSE`](LICENSE).

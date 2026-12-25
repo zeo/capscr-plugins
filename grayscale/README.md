@@ -1,11 +1,9 @@
 # Grayscale
 
-Rewrites every capture to grayscale (BT.601 luma) before it's saved, copied, or
-uploaded — a compact showcase of the v0.5 image-blob `on_capture` API.
+Turns every capture grayscale (BT.601 luma) before it is saved, copied or uploaded.
 
-- **Hook:** `on_capture` (receives pixels, returns a replacement image)
-- **Capability:** `image = ["read", "modify"]`
-- **Requires:** capscr 0.5.0+
+- Hook: `on_capture`
+- Capability: `image = ["read", "modify"]`
+- Requires capscr 0.5.0 or later
 
-Pure byte math, no dependencies. A good template for any per-pixel filter
-(invert, sepia, threshold, redaction blur, …).
+The code has no dependencies and works one pixel at a time, so it is easy to turn into another filter such as invert, sepia or threshold.

@@ -1,16 +1,16 @@
 # hotbar
 
-Floating, glass-effect toolbar pinned to a corner of the screen with quick-access capture buttons.
+A floating toolbar of capture buttons, pinned to one edge of the screen.
 
-## what it does
+**It does not run in current capscr.** The plugin installs and is listed, but no toolbar appears: capscr runs plugins as sandboxed WASM, and the sandbox has no way to open a window. `src/lib.rs` is the original native Windows code, kept for reference.
 
-Spawns a borderless top-most window with Windows acrylic blur (DWM `DwmEnableBlurBehindWindow` + `SetWindowCompositionAttribute`). Each button binds a virtual-key sequence dispatched via `SendInput`, so capscr's hotkey thread treats it identically to a real hardware keypress. Auto-hide after configurable idle delay.
+## What the code does
 
-## status
+It opens a borderless always-on-top window with acrylic blur (`DwmEnableBlurBehindWindow` and `SetWindowCompositionAttribute`). Each button sends a key sequence through `SendInput`, which capscr's hotkey thread sees as an ordinary key press. The bar can hide itself after a delay.
 
-**v0.3.x: metadata-only.** capscr's plugin runtime arrives in v0.4. This plugin's manifest installs and shows under "installed", but the hotbar window doesn't render until then. The Win32 + SendInput logic sits in `src/lib.rs` ready for v0.4.
+The blur uses Win32 calls, so the code is Windows only.
 
-## config (v0.4 preview)
+## Config used by the native code
 
 ```toml
 [hotbar]
@@ -43,10 +43,6 @@ glyph = "▶"
 keys = ["Pause"]
 ```
 
-## platform
+## License
 
-Windows only — the glass effect uses Win32 DWM APIs. macOS / Linux equivalents are out of scope for v0.4.
-
-## license
-
-MIT — see `LICENSE` at the repo root.
+MIT. See `LICENSE` at the repo root.

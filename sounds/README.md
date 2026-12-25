@@ -1,18 +1,14 @@
 # sounds
 
-Plays audio cues on capture lifecycle events — pre-capture, post-capture, post-save, post-upload.
+Plays a WAV file of your choice before a capture, after it, after a save and after an upload.
 
-## what it does
+**It does not run in current capscr.** The plugin installs and is listed, but plays nothing: capscr runs plugins as sandboxed WASM, and the sandbox has no audio output. `src/lib.rs` is the original native code, kept for reference. capscr has its own built-in capture and upload sounds, which work without this plugin.
 
-Subscribes to capscr's `PreCapture` / `PostCapture` / `PostSave` / `PostUpload` events and plays the configured WAV per event. Uses `rodio` for output on a dedicated thread so playback never blocks the capture pipeline.
+## What the code does
 
-## status
+It listens for `PreCapture`, `PostCapture`, `PostSave` and `PostUpload`, and plays the file set for each. Playback uses `rodio` on its own thread, so a long sound does not hold up the capture.
 
-**v0.3.x: metadata-only.** capscr's plugin runtime arrives in v0.4. This plugin's manifest installs and shows under "installed", but no audio is played until then. The playback logic sits in `src/lib.rs` ready for v0.4.
-
-Note: capscr 0.3.x already plays a built-in `screenshot.wav` / `upload.wav` via Win32 `PlaySoundW` (see `src/sound.rs` in the capscr repo). This plugin replaces that path with per-event, per-mode, user-supplied sounds.
-
-## config (v0.4 preview)
+## Config used by the native code
 
 ```toml
 [sounds]
@@ -34,6 +30,6 @@ path = "..."
 path = "..."
 ```
 
-## license
+## License
 
-MIT — see `LICENSE` at the repo root.
+MIT. See `LICENSE` at the repo root.

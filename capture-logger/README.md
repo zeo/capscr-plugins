@@ -1,9 +1,7 @@
 # Capture Logger
 
-A minimal reference plugin: it writes a line to capscr's log whenever a capture
-is saved or an upload succeeds. Useful as a starting template and for confirming
-the plugin runtime is dispatching events.
+Writes a line to capscr's log whenever a capture is saved or an upload succeeds. It is a small starting point for a new plugin, and a quick way to check that plugins are receiving events.
 
-- **Hooks:** `on_capture_saved`, `on_upload_success`
-- **Capability:** none (the `log` host import is always available)
-- **Requires:** capscr 0.4.0+
+- Hooks: `on_capture_saved`, `on_upload_success`
+- Capability: none (`log` is always available)
+- Requires capscr 0.4.0 or later
